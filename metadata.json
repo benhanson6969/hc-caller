@@ -1,0 +1,6 @@
+{
+  "name": "HC Caller",
+  "description": "A modern and professional full-stack communication platform for audio and video calling, group meetings, rich messaging, and administrative management.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

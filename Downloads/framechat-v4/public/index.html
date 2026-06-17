@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Frame Chat — Encrypted Matrix Channel</title>
+<meta name="description" content="Frame Chat — Private encrypted chat with voice, video and photo sharing. Matrix style."/>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+:root{
+  --g:#00ff41;--g2:#00cc33;--g3:#008f11;--g4:#003b00;
+  --bg:#000;--bg2:#020d02;--bg3:#071007;
+  --border:rgba(0,255,65,.18);--border2:rgba(0,255,65,.45);
+  --glow:0 0 8px #00ff4180;--glow2:0 0 22px #00ff4155;
+  --danger:#ff3333;--admin:#ffe600;--voice:#00eeff;--video:#bb88ff;
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{height:100%;overflow:hidden;}
+body{font-family:'Share Tech Mono',monospace;background:var(--bg);color:var(--g);height:100dvh;display:flex;flex-direction:column;}
+
+#matrix-canvas{position:fixed;top:0;left:0;width:100%;height:100%;z-index:0;opacity:.15;pointer-events:none;}
+.screen{display:none;flex-direction:column;height:100dvh;position:relative;z-index:1;}
+.screen.active{display:flex;}
+
+/* ── WELCOME ── */
+#screen-welcome{align-items:center;justify-content:center;gap:1.8rem;padding:2rem;}
+.welcome-logo{text-align:center;}
+.fm-box{display:inline-flex;align-items:baseline;gap:2px;background:rgba(0,255,65,.06);border:1px solid var(--border2);border-radius:4px;padding:.4rem 1.2rem;margin-bottom:.6rem;box-shadow:var(--glow2);}
+.fm-F{font-size:3.5rem;color:var(--g);text-shadow:0 0 30px #00ff41,0 0 60px #00ff4180;line-height:1;}
+.fm-m{font-size:2rem;color:var(--g2);text-shadow:0 0 16px #00cc33;line-height:1;}
+.app-name{font-size:1.8rem;color:var(--g);text-shadow:var(--glow2);letter-spacing:.2em;}
+.app-name span{color:var(--g2);}
+.tagline{font-size:.72rem;color:var(--g3);letter-spacing:.25em;margin-top:.3rem;}
+.role-cards{display:grid;grid-template-columns:1fr 1fr;gap:1rem;width:100%;max-width:460px;}
+.role-card{background:rgba(0,15,0,.85);border:1px solid var(--border2);border-radius:3px;padding:1.4rem 1rem;text-align:center;cursor:pointer;transition:all .2s;}
+.role-card:hover{border-color:var(--g);box-shadow:var(--glow2);transform:translateY(-2px);}
+.role-card .rc-icon{font-size:1.8rem;margin-bottom:.5rem;}
+.role-card h2{font-size:.95rem;color:var(--g);letter-spacing:.12em;}
+.role-card p{font-size:.72rem;color:var(--g3);margin-top:.3rem;}
+.role-card.admin{border-color:rgba(255,230,0,.35);}
+.role-card.admin:hover{border-color:var(--admin);box-shadow:0 0 20px rgba(255,230,0,.25);}
+.role-card.admin h2{color:var(--admin);}
+
+/* ── FORMS ── */
+#screen-admin-setup,#screen-user-join{align-items:center;justify-content:center;padding:2rem;}
+.form-card{background:rgba(0,8,0,.94);border:1px solid var(--border2);border-radius:3px;padding:1.8rem;width:100%;max-width:400px;box-shadow:var(--glow2);}
+.form-card h2{font-size:1rem;color:var(--g);letter-spacing:.15em;margin-bottom:.25rem;text-shadow:var(--glow);}
+.subtitle{color:var(--g3);font-size:.72rem;margin-bottom:1.3rem;letter-spacing:.06em;}
+.field{margin-bottom:.9rem;}
+.field label{display:block;font-size:.7rem;color:var(--g3);margin-bottom:.35rem;letter-spacing:.1em;}
+.field input{width:100%;background:rgba(0,18,0,.85);border:1px solid var(--border2);border-radius:2px;color:var(--g);font-family:'Share Tech Mono',monospace;font-size:.9rem;padding:.6rem .9rem;outline:none;transition:border-color .2s,box-shadow .2s;}
+.field input:focus{border-color:var(--g);box-shadow:var(--glow);}
+.field input::placeholder{color:var(--g3);opacity:.5;}
+.code-input{font-size:1.4rem!important;letter-spacing:.4em!important;text-align:center;text-transform:uppercase;}
+.btn{width:100%;padding:.7rem;border-radius:2px;border:1px solid var(--border2);font-family:'Share Tech Mono',monospace;font-size:.85rem;cursor:pointer;letter-spacing:.08em;transition:all .2s;margin-top:.4rem;}
+.btn-primary{background:rgba(0,255,65,.1);color:var(--g);border-color:var(--g);}
+.btn-primary:hover{background:rgba(0,255,65,.2);box-shadow:var(--glow);}
+.btn-secondary{background:transparent;color:var(--g3);border-color:var(--border);}
+.btn-secondary:hover{color:var(--g);border-color:var(--border2);}
+.error-msg{color:var(--danger);font-size:.75rem;margin-top:.4rem;text-align:center;min-height:1.1em;}
+
+/* ── CHAT LAYOUT ── */
+#screen-chat{flex-direction:column;}
+
+/* TOP BAR with logo */
+.top-bar{
+  background:rgba(0,6,0,.97);
+  border-bottom:1px solid var(--border2);
+  padding:.55rem 1rem;
+  display:flex;align-items:center;gap:.75rem;
+  flex-shrink:0;box-shadow:0 2px 16px #00ff4115;
+}
+.top-logo{display:flex;align-items:baseline;gap:1px;flex-shrink:0;}
+.top-F{font-size:1.4rem;color:var(--g);text-shadow:var(--glow2);line-height:1;}
+.top-m{font-size:.9rem;color:var(--g2);line-height:1;}
+.top-divider{width:1px;height:22px;background:var(--border2);flex-shrink:0;}
+.ch-info{flex:1;min-width:0;}
+.ch-info h2{font-size:.85rem;color:var(--g);letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ch-info .ch-meta{font-size:.65rem;color:var(--g3);}
+.members-badge{background:rgba(0,255,65,.08);color:var(--g);border:1px solid var(--border2);border-radius:2px;font-size:.7rem;padding:3px 7px;flex-shrink:0;cursor:pointer;letter-spacing:.04em;}
+.hdr-btn{padding:.3rem .6rem;border-radius:2px;border:1px solid var(--border);background:transparent;font-family:'Share Tech Mono',monospace;font-size:.68rem;color:var(--g3);cursor:pointer;flex-shrink:0;}
+.hdr-btn:hover{color:var(--g);border-color:var(--border2);}
+
+/* ADMIN CONTROL BAR — TOP */
+.admin-top-bar{
+  background:rgba(18,14,0,.97);
+  border-bottom:1px solid rgba(255,230,0,.25);
+  padding:.4rem .8rem;
+  display:flex;gap:.5rem;align-items:center;flex-shrink:0;flex-wrap:wrap;
+}
+.admin-top-label{font-size:.68rem;color:var(--admin);letter-spacing:.1em;white-space:nowrap;}
+.admin-announce-input{
+  flex:1;min-width:80px;
+  background:rgba(18,12,0,.85);border:1px solid rgba(255,230,0,.2);
+  border-radius:2px;color:var(--g);font-family:'Share Tech Mono',monospace;
+  font-size:.75rem;padding:.3rem .6rem;outline:none;
+}
+.admin-announce-input:focus{border-color:var(--admin);}
+.abtn{font-family:'Share Tech Mono',monospace;font-size:.68rem;padding:.3rem .6rem;border-radius:2px;cursor:pointer;letter-spacing:.04em;white-space:nowrap;}
+.abtn-green{background:rgba(0,255,65,.1);color:var(--g);border:1px solid var(--border2);}
+.abtn-green:hover{background:rgba(0,255,65,.2);}
+.abtn-yellow{background:rgba(255,230,0,.08);color:var(--admin);border:1px solid rgba(255,230,0,.25);}
+.abtn-yellow:hover{background:rgba(255,230,0,.15);}
+.abtn-red{background:rgba(255,50,50,.08);color:var(--danger);border:1px solid rgba(255,50,50,.25);}
+.abtn-red:hover{background:rgba(255,50,50,.18);}
+
+/* VIDEO CALL AREA */
+.video-area{background:#000;border-bottom:1px solid var(--border2);flex-shrink:0;display:none;}
+.video-area.active{display:flex;flex-direction:column;}
+.video-toolbar{display:flex;align-items:center;gap:.5rem;padding:.4rem .8rem;background:rgba(0,4,0,.95);border-bottom:1px solid var(--border);}
+.video-toolbar span{font-size:.72rem;color:var(--video);flex:1;letter-spacing:.08em;}
+.vbtn{font-family:'Share Tech Mono',monospace;font-size:.7rem;padding:.28rem .6rem;border-radius:2px;cursor:pointer;}
+.vbtn-purple{background:rgba(187,136,255,.12);color:var(--video);border:1px solid rgba(187,136,255,.3);}
+.vbtn-cyan{background:rgba(0,238,255,.1);color:var(--voice);border:1px solid rgba(0,238,255,.3);}
+.vbtn-red{background:rgba(255,50,50,.1);color:var(--danger);border:1px solid rgba(255,50,50,.3);}
+.vbtn-grey{background:rgba(0,255,65,.07);color:var(--g2);border:1px solid var(--border);}
+.video-grid{display:flex;flex-wrap:wrap;gap:6px;padding:8px;max-height:210px;overflow-y:auto;background:#000;}
+.video-box{position:relative;background:#050f05;border:1px solid var(--border2);border-radius:2px;overflow:hidden;flex:1;min-width:130px;max-width:220px;aspect-ratio:16/9;}
+.video-box video{width:100%;height:100%;object-fit:cover;display:block;}
+.vid-label{position:absolute;bottom:4px;left:5px;font-size:.62rem;background:rgba(0,0,0,.8);color:var(--g);padding:2px 5px;border-radius:2px;font-family:'Share Tech Mono',monospace;}
+.vid-label.is-admin{color:var(--admin);}
+.vid-no-cam{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:2rem;background:rgba(0,10,0,.9);}
+
+/* VOICE BAR */
+.voice-bar{background:rgba(0,5,0,.95);border-bottom:1px solid var(--border);padding:.45rem .9rem;display:flex;align-items:center;gap:.6rem;flex-shrink:0;flex-wrap:wrap;}
+.voice-bar-label{font-size:.7rem;color:var(--voice);letter-spacing:.08em;white-space:nowrap;}
+.voice-join-btns{display:flex;gap:.4rem;margin-left:auto;}
+.vcbtn{font-family:'Share Tech Mono',monospace;font-size:.7rem;padding:.28rem .65rem;border-radius:2px;cursor:pointer;}
+.vcbtn-voice{background:rgba(0,238,255,.1);color:var(--voice);border:1px solid rgba(0,238,255,.3);}
+.vcbtn-video{background:rgba(187,136,255,.1);color:var(--video);border:1px solid rgba(187,136,255,.3);}
+.vcbtn-leave{background:rgba(255,50,50,.1);color:var(--danger);border:1px solid rgba(255,50,50,.3);}
+.vcbtn-mute{background:rgba(0,255,65,.07);color:var(--g2);border:1px solid var(--border);}
+.vcbtn-muted{background:rgba(255,50,50,.1);color:var(--danger);border-color:rgba(255,50,50,.3);}
+.voice-avatars{display:flex;flex-wrap:wrap;gap:.35rem;flex:1;}
+.voice-av{display:flex;align-items:center;gap:.35rem;background:rgba(0,255,65,.05);border:1px solid var(--border);border-radius:2px;padding:.18rem .55rem;font-size:.7rem;color:var(--g2);}
+.va-dot{width:6px;height:6px;border-radius:50%;background:var(--g3);}
+
+/* MESSAGES */
+.chat-body{flex:1;display:flex;flex-direction:column;overflow:hidden;}
+.messages{flex:1;overflow-y:auto;padding:.85rem 1rem;display:flex;flex-direction:column;gap:.3rem;}
+.messages::-webkit-scrollbar{width:3px;}
+.messages::-webkit-scrollbar-thumb{background:var(--g4);}
+.msg-wrap{display:flex;flex-direction:column;gap:2px;}
+.msg-wrap.mine{align-items:flex-end;}
+.msg-wrap.others{align-items:flex-start;}
+.msg{max-width:78%;padding:.48rem .82rem;border-radius:2px;font-size:.84rem;line-height:1.6;word-break:break-word;}
+.msg.mine{background:rgba(0,255,65,.11);border:1px solid rgba(0,255,65,.28);color:var(--g);}
+.msg.others{background:rgba(0,18,0,.85);border:1px solid var(--border);color:var(--g2);}
+.msg.admin-msg{background:rgba(255,230,0,.07);border:1px solid rgba(255,230,0,.22);color:#ffe600cc;}
+.msg-photo{max-width:240px;border-radius:4px;border:1px solid var(--border2);cursor:pointer;display:block;margin-top:2px;}
+.msg-photo:hover{box-shadow:var(--glow);}
+.msg-meta{font-size:.63rem;color:var(--g3);display:flex;gap:5px;padding:0 3px;}
+.msg-meta .name{color:var(--g2);}
+.msg-meta .name.is-admin{color:var(--admin);}
+.system-msg{text-align:center;font-size:.68rem;color:var(--g3);padding:.2rem 0;opacity:.75;}
+.system-msg.announcement{color:var(--g);opacity:1;font-size:.76rem;}
+
+/* INPUT BAR */
+.input-bar{background:rgba(0,6,0,.97);border-top:1px solid var(--border2);padding:.6rem .9rem;display:flex;gap:.5rem;align-items:center;flex-shrink:0;}
+.input-bar input{flex:1;background:rgba(0,14,0,.9);border:1px solid var(--border2);border-radius:2px;color:var(--g);font-family:'Share Tech Mono',monospace;font-size:.86rem;padding:.52rem .9rem;outline:none;transition:border-color .2s,box-shadow .2s;}
+.input-bar input:focus{border-color:var(--g);box-shadow:var(--glow);}
+.input-bar input::placeholder{color:var(--g3);opacity:.45;}
+.photo-btn{width:36px;height:36px;background:rgba(0,255,65,.08);border:1px solid var(--border2);border-radius:2px;color:var(--g2);font-size:1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all .2s;}
+.photo-btn:hover{color:var(--g);box-shadow:var(--glow);}
+.send-btn{width:36px;height:36px;background:rgba(0,255,65,.14);border:1px solid var(--g);border-radius:2px;color:var(--g);font-size:1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all .2s;}
+.send-btn:hover{background:rgba(0,255,65,.26);box-shadow:var(--glow);}
+
+/* MODAL */
+.modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);align-items:center;justify-content:center;z-index:100;padding:1rem;}
+.modal-overlay.open{display:flex;}
+.modal{background:rgba(0,8,0,.98);border:1px solid var(--border2);border-radius:3px;padding:1.4rem;max-width:400px;width:100%;box-shadow:var(--glow2);}
+.modal h3{font-size:.9rem;color:var(--g);letter-spacing:.12em;margin-bottom:1rem;text-shadow:var(--glow);}
+.code-display{background:rgba(0,255,65,.04);border:1px dashed var(--border2);border-radius:2px;padding:.9rem;text-align:center;margin:.8rem 0;}
+.code-val{font-size:1.9rem;letter-spacing:.4em;color:var(--g);text-shadow:var(--glow2);}
+.code-display p{font-size:.68rem;color:var(--g3);margin-top:.35rem;}
+.member-list{display:flex;flex-direction:column;gap:.35rem;max-height:260px;overflow-y:auto;}
+.member-item{display:flex;align-items:center;gap:.55rem;padding:.45rem .65rem;background:rgba(0,255,65,.04);border:1px solid var(--border);border-radius:2px;font-size:.8rem;}
+.m-name{flex:1;color:var(--g2);}
+.role-badge{font-size:.62rem;padding:1px 5px;border-radius:2px;background:rgba(255,230,0,.1);color:var(--admin);}
+.role-badge.user{background:rgba(0,255,65,.08);color:var(--g3);}
+.kick-btn{padding:.25rem .55rem;border-radius:2px;border:1px solid rgba(255,50,50,.3);background:rgba(255,50,50,.08);color:var(--danger);font-size:.68rem;cursor:pointer;font-family:'Share Tech Mono',monospace;}
+.kick-btn:hover{background:rgba(255,50,50,.2);}
+
+/* Photo lightbox */
+.lightbox{display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:200;align-items:center;justify-content:center;cursor:pointer;}
+.lightbox.open{display:flex;}
+.lightbox img{max-width:90vw;max-height:90vh;border:1px solid var(--border2);border-radius:4px;box-shadow:var(--glow2);}
+
+#audio-container{display:none;}
+#photo-input{display:none;}
+@media(max-width:480px){.role-cards{grid-template-columns:1fr;}.video-box{min-width:100px;}}
+</style>
+</head>
+<body>
+
+<canvas id="matrix-canvas"></canvas>
+
+<!-- WELCOME -->
+<div id="screen-welcome" class="screen active">
+  <div class="welcome-logo">
+    <div class="fm-box">
+      <span class="fm-F">F</span><span class="fm-m">m</span>
+    </div>
+    <div class="app-name">FRAME<span>CHAT</span></div>
+    <div class="tagline">&gt; ENCRYPTED · VOICE · VIDEO · PHOTO _</div>
+  </div>
+  <div class="role-cards">
+    <div class="role-card admin" onclick="showScreen('admin-setup')">
+      <div class="rc-icon">👑</div>
+      <h2>[ ADMIN ]</h2>
+      <p>Create channel &amp; manage users</p>
+    </div>
+    <div class="role-card" onclick="showScreen('user-join')">
+      <div class="rc-icon">💻</div>
+      <h2>[ USER ]</h2>
+      <p>Join with secret code</p>
+    </div>
+  </div>
+</div>
+
+<!-- ADMIN SETUP -->
+<div id="screen-admin-setup" class="screen">
+  <div class="form-card">
+    <h2>&gt; CREATE_CHANNEL</h2>
+    <div class="subtitle">// configure your encrypted channel</div>
+    <div class="field"><label>// ADMIN_CALLSIGN</label><input type="text" id="admin-name" placeholder="enter callsign..." maxlength="24"/></div>
+    <div class="field"><label>// CHANNEL_NAME</label><input type="text" id="admin-channel-name" placeholder="enter channel name..." maxlength="32"/></div>
+    <div class="field"><label>// SECRET_CODE</label><input type="text" id="admin-code" class="code-input" placeholder="XXXX" maxlength="12"/></div>
+    <div class="error-msg" id="admin-error"></div>
+    <button class="btn btn-primary" onclick="adminCreate()">&gt; INITIALIZE_CHANNEL</button>
+    <button class="btn btn-secondary" onclick="showScreen('welcome')">&lt; BACK</button>
+  </div>
+</div>
+
+<!-- USER JOIN -->
+<div id="screen-user-join" class="screen">
+  <div class="form-card">
+    <h2>&gt; ACCESS_CHANNEL</h2>
+    <div class="subtitle">// enter credentials to decrypt and join</div>
+    <div class="field"><label>// YOUR_CALLSIGN</label><input type="text" id="user-name" placeholder="enter callsign..." maxlength="24"/></div>
+    <div class="field"><label>// SECRET_CODE</label><input type="text" id="user-code" class="code-input" placeholder="XXXX" maxlength="12"/></div>
+    <div class="error-msg" id="user-error"></div>
+    <button class="btn btn-primary" onclick="userJoin()">&gt; DECRYPT_AND_JOIN</button>
+    <button class="btn btn-secondary" onclick="showScreen('welcome')">&lt; BACK</button>
+  </div>
+</div>
+
+<!-- CHAT -->
+<div id="screen-chat" class="screen">
+
+  <!-- TOP BAR with FM logo -->
+  <div class="top-bar">
+    <div class="top-logo"><span class="top-F">F</span><span class="top-m">m</span></div>
+    <div class="top-divider"></div>
+    <div class="ch-info">
+      <h2 id="chat-channel-name">CHANNEL</h2>
+      <div class="ch-meta" id="chat-channel-meta"></div>
+    </div>
+    <span class="members-badge" id="members-count" onclick="showMembersModal()">1 ONLINE</span>
+    <button class="hdr-btn" onclick="showCodeModal()">🔑 KEY</button>
+  </div>
+
+  <!-- ADMIN CONTROL BAR — always at top -->
+  <div class="admin-top-bar" id="admin-top-bar" style="display:none;">
+    <span class="admin-top-label">👑 ADMIN_CTRL &gt;</span>
+    <input class="admin-announce-input" type="text" id="announce-text" placeholder="broadcast message to all users..."/>
+    <button class="abtn abtn-green" onclick="sendAnnouncement()">📢 BROADCAST</button>
+    <button class="abtn abtn-yellow" onclick="showMembersModal()">👢 KICK_USER</button>
+    <button class="abtn abtn-red" onclick="closeChannel()">✕ CLOSE_CHANNEL</button>
+  </div>
+
+  <!-- VIDEO CALL AREA -->
+  <div class="video-area" id="video-area">
+    <div class="video-toolbar">
+      <span>📹 VIDEO_CALL_ACTIVE</span>
+      <button class="vbtn vbtn-grey" id="cam-btn" onclick="toggleCamera()">📷 CAM_ON</button>
+      <button class="vbtn vbtn-grey" id="vid-mic-btn" onclick="toggleVideoMic()">🎙️ MIC_ON</button>
+      <button class="vbtn vbtn-red" onclick="leaveCall()">✕ LEAVE</button>
+    </div>
+    <div class="video-grid" id="video-grid"></div>
+  </div>
+
+  <!-- VOICE BAR -->
+  <div class="voice-bar">
+    <span class="voice-bar-label">🎙️ VOICE</span>
+    <div class="voice-avatars" id="voice-users">
+      <span style="font-size:.68rem;color:var(--g3);">// silent</span>
+    </div>
+    <div class="voice-join-btns" id="voice-controls">
+      <button class="vcbtn vcbtn-voice" onclick="joinCall(false)">🎙️ JOIN_VOICE</button>
+      <button class="vcbtn vcbtn-video" onclick="joinCall(true)">📹 JOIN_VIDEO</button>
+    </div>
+  </div>
+
+  <!-- MESSAGES -->
+  <div class="chat-body">
+    <div class="messages" id="messages"></div>
+  </div>
+
+  <!-- INPUT BAR -->
+  <div class="input-bar">
+    <button class="photo-btn" onclick="document.getElementById('photo-input').click()" title="Send photo">📷</button>
+    <input type="file" id="photo-input" accept="image/*" onchange="sendPhoto(this)"/>
+    <input type="text" id="msg-input" placeholder="// encrypt and send message..." maxlength="500" onkeydown="if(event.key==='Enter')sendMessage()"/>
+    <button class="send-btn" onclick="sendMessage()">▶</button>
+  </div>
+</div>
+
+<!-- CODE MODAL -->
+<div class="modal-overlay" id="modal-code">
+  <div class="modal">
+    <h3>&gt; CHANNEL_ACCESS_CODE</h3>
+    <div class="code-display">
+      <div class="code-val" id="modal-code-val"></div>
+      <p>// share this code with users you want to invite</p>
+    </div>
+    <button class="btn btn-primary" style="margin-top:.5rem;" onclick="copyCode()">📋 COPY_CODE</button>
+    <button class="btn btn-secondary" onclick="closeModal('modal-code')">&lt; CLOSE</button>
+  </div>
+</div>
+
+<!-- MEMBERS MODAL -->
+<div class="modal-overlay" id="modal-members">
+  <div class="modal">
+    <h3>&gt; ACTIVE_CONNECTIONS</h3>
+    <div class="member-list" id="member-list"></div>
+    <button class="btn btn-secondary" style="margin-top:1rem;" onclick="closeModal('modal-members')">&lt; CLOSE</button>
+  </div>
+</div>
+
+<!-- PHOTO LIGHTBOX -->
+<div class="lightbox" id="lightbox" onclick="closeLightbox()">
+  <img id="lightbox-img" src="" alt="photo"/>
+</div>
+
+<div id="audio-container"></div>
+
+<script>
+// ══ MATRIX RAIN ══
+(function(){
+  const c=document.getElementById('matrix-canvas'),ctx=c.getContext('2d');
+  const chars='アイウエオカキクケコサシスセソタチツテトナニヌネノ0123456789ABCDEF><{}[]|/\\';
+  let cols,drops;
+  function resize(){c.width=innerWidth;c.height=innerHeight;cols=Math.floor(c.width/16);drops=Array(cols).fill(1);}
+  resize();window.addEventListener('resize',resize);
+  function draw(){
+    ctx.fillStyle='rgba(0,0,0,0.05)';ctx.fillRect(0,0,c.width,c.height);
+    for(let i=0;i<drops.length;i++){
+      const ch=chars[Math.floor(Math.random()*chars.length)];
+      const bright=Math.random()>.92;
+      ctx.fillStyle=bright?'#ccffcc':'#00ff41';
+      ctx.font=(bright?'bold ':'')+'13px Share Tech Mono,monospace';
+      ctx.fillText(ch,i*16,drops[i]*16);
+      if(drops[i]*16>c.height&&Math.random()>.975) drops[i]=0;
+      drops[i]++;
+    }
+  }
+  setInterval(draw,48);
+})();
+
+// ══ STATE ══
+const socket=io();
+let myRole=null,myCode=null,myUsername=null,membersData=[];
+let localStream=null,peerConnections={},inCall=false,micMuted=false,camOn=true,vidMicMuted=false;
+const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]};
+
+// ══ SCREENS ══
+function showScreen(n){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+n).classList.add('active');}
+
+// ══ ADMIN CREATE ══
+function adminCreate(){
+  const adminName=document.getElementById('admin-name').value.trim();
+  const channelName=document.getElementById('admin-channel-name').value.trim();
+  const secretCode=document.getElementById('admin-code').value.trim().toUpperCase();
+  const err=document.getElementById('admin-error');
+  if(!adminName||!channelName||!secretCode) return err.textContent='// ERROR: all fields required';
+  if(secretCode.length<4) return err.textContent='// ERROR: code must be 4+ chars';
+  err.textContent='';
+  socket.emit('admin:create-channel',{channelName,secretCode,adminName},res=>{
+    if(!res.ok) return err.textContent='// ERROR: '+res.error;
+    myRole='admin';myCode=secretCode;myUsername=adminName;
+    enterChat({name:channelName,code:secretCode,createdBy:adminName},[]);
+  });
+}
+
+// ══ USER JOIN ══
+function userJoin(){
+  const username=document.getElementById('user-name').value.trim();
+  const secretCode=document.getElementById('user-code').value.trim().toUpperCase();
+  const err=document.getElementById('user-error');
+  if(!username||!secretCode) return err.textContent='// ERROR: all fields required';
+  err.textContent='';
+  socket.emit('user:join-channel',{secretCode,username},res=>{
+    if(!res.ok) return err.textContent='// ERROR: '+res.error;
+    myRole='user';myCode=secretCode;myUsername=username;
+    enterChat(res.channel,res.history);
+  });
+}
+
+// ══ ENTER CHAT ══
+function enterChat(channel,history){
+  document.getElementById('chat-channel-name').textContent='#'+channel.name.toUpperCase();
+  document.getElementById('chat-channel-meta').textContent=myRole==='admin'?'// you are the admin · '+channel.name:'// channel by '+channel.createdBy;
+  document.getElementById('modal-code-val').textContent=myCode;
+  if(myRole==='admin') document.getElementById('admin-top-bar').style.display='flex';
+  document.getElementById('messages').innerHTML='';
+  history.forEach(m=>m.username==='__system__'?appendSystem(m.text,m.isAnnouncement):appendMessage(m));
+  showScreen('chat');
+  document.getElementById('msg-input').focus();
+}
+
+// ══ MESSAGING ══
+function sendMessage(){
+  const input=document.getElementById('msg-input');
+  const text=input.value.trim();if(!text) return;
+  input.value='';socket.emit('chat:message',{text});
+}
+
+// ══ PHOTO ══
+function sendPhoto(input){
+  const file=input.files[0];if(!file) return;
+  if(file.size>4*1024*1024){alert('// ERROR: photo must be under 4MB');return;}
+  const reader=new FileReader();
+  reader.onload=e=>{socket.emit('chat:photo',{dataUrl:e.target.result});};
+  reader.readAsDataURL(file);
+  input.value='';
+}
+
+function appendMessage(msg){
+  const isMine=msg.username===myUsername;
+  const wrap=document.createElement('div');wrap.className='msg-wrap '+(isMine?'mine':'others');
+  if(!isMine){
+    const meta=document.createElement('div');meta.className='msg-meta';
+    const nameEl=document.createElement('span');
+    nameEl.className='name'+(msg.role==='admin'?' is-admin':'');
+    nameEl.textContent=(msg.role==='admin'?'[ADMIN] ':'')+msg.username;
+    meta.appendChild(nameEl);
+    meta.appendChild(Object.assign(document.createElement('span'),{textContent:fmtTime(msg.ts)}));
+    wrap.appendChild(meta);
+  }
+  if(msg.type==='photo'){
+    const img=document.createElement('img');
+    img.src=msg.dataUrl;img.className='msg-photo';
+    img.onclick=()=>openLightbox(msg.dataUrl);
+    wrap.appendChild(img);
+  } else {
+    const bubble=document.createElement('div');
+    bubble.className='msg '+(isMine?'mine':(msg.role==='admin'?'admin-msg others':'others'));
+    bubble.textContent=msg.text;
+    wrap.appendChild(bubble);
+  }
+  if(isMine){
+    const meta=document.createElement('div');meta.className='msg-meta';meta.style.justifyContent='flex-end';
+    meta.appendChild(Object.assign(document.createElement('span'),{textContent:fmtTime(msg.ts)}));
+    wrap.appendChild(meta);
+  }
+  document.getElementById('messages').appendChild(wrap);scrollBottom();
+}
+
+function appendSystem(text,isAnnouncement){
+  const el=document.createElement('div');
+  el.className='system-msg'+(isAnnouncement?' announcement':'');
+  el.textContent='> '+text;
+  document.getElementById('messages').appendChild(el);scrollBottom();
+}
+function scrollBottom(){const m=document.getElementById('messages');m.scrollTop=m.scrollHeight;}
+function fmtTime(ts){return new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}
+
+// ══ LIGHTBOX ══
+function openLightbox(src){document.getElementById('lightbox-img').src=src;document.getElementById('lightbox').classList.add('open');}
+function closeLightbox(){document.getElementById('lightbox').classList.remove('open');}
+
+// ══ ADMIN ══
+function sendAnnouncement(){
+  const input=document.getElementById('announce-text');
+  const text=input.value.trim();if(!text) return;
+  socket.emit('admin:announce',{text});input.value='';
+}
+function kickUser(username){
+  if(!confirm(`REMOVE "${username}" FROM CHANNEL?`)) return;
+  socket.emit('admin:kick',{targetUsername:username},res=>{
+    if(!res.ok) alert('// ERROR: '+(res.error||'failed'));
+    else closeModal('modal-members');
+  });
+}
+function closeChannel(){
+  if(!confirm('TERMINATE CHANNEL FOR ALL USERS?')) return;
+  socket.emit('admin:close-channel',{},()=>{leaveCall();location.reload();});
+}
+
+// ══ VOICE / VIDEO CALL ══
+async function joinCall(withVideo=false){
+  try{localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:withVideo});}
+  catch(e){alert('// ACCESS DENIED: '+(withVideo?'camera':'microphone')+' required. Please allow in browser settings.');return;}
+  inCall=true;
+  if(withVideo){
+    document.getElementById('video-area').classList.add('active');
+    addVideoBox(socket.id,myUsername,myRole,localStream,true);
+  }
+  document.getElementById('voice-controls').innerHTML=
+    `<button class="vcbtn vcbtn-mute" id="mic-btn" onclick="toggleMic()">🎙️ MUTE</button>
+     <button class="vcbtn vcbtn-leave" onclick="leaveCall()">✕ LEAVE</button>`;
+  socket.emit('voice:join',{video:withVideo},({ok,peers})=>{if(ok) peers.forEach(p=>createOffer(p));});
+}
+
+function leaveCall(){
+  if(!inCall) return;inCall=false;
+  if(localStream){localStream.getTracks().forEach(t=>t.stop());localStream=null;}
+  Object.keys(peerConnections).forEach(id=>{peerConnections[id].close();delete peerConnections[id];});
+  document.querySelectorAll('.remote-audio').forEach(a=>a.remove());
+  document.getElementById('video-grid').innerHTML='';
+  document.getElementById('video-area').classList.remove('active');
+  socket.emit('voice:leave');
+  document.getElementById('voice-controls').innerHTML=
+    `<button class="vcbtn vcbtn-voice" onclick="joinCall(false)">🎙️ JOIN_VOICE</button>
+     <button class="vcbtn vcbtn-video" onclick="joinCall(true)">📹 JOIN_VIDEO</button>`;
+}
+
+function toggleMic(){
+  micMuted=!micMuted;
+  if(localStream) localStream.getAudioTracks().forEach(t=>t.enabled=!micMuted);
+  const btn=document.getElementById('mic-btn');
+  if(btn){btn.textContent=micMuted?'🔇 UNMUTE':'🎙️ MUTE';btn.className='vcbtn '+(micMuted?'vcbtn-leave':'vcbtn-mute');}
+}
+function toggleCamera(){
+  camOn=!camOn;
+  if(localStream) localStream.getVideoTracks().forEach(t=>t.enabled=camOn);
+  document.getElementById('cam-btn').textContent=camOn?'📷 CAM_ON':'📷 CAM_OFF';
+}
+function toggleVideoMic(){
+  vidMicMuted=!vidMicMuted;
+  if(localStream) localStream.getAudioTracks().forEach(t=>t.enabled=!vidMicMuted);
+  document.getElementById('vid-mic-btn').textContent=vidMicMuted?'🔇 MIC_OFF':'🎙️ MIC_ON';
+}
+
+function addVideoBox(peerId,username,role,stream,isLocal=false){
+  const grid=document.getElementById('video-grid');
+  let box=document.getElementById('vbox-'+peerId);
+  if(!box){
+    box=document.createElement('div');box.className='video-box';box.id='vbox-'+peerId;
+    const vid=document.createElement('video');vid.autoplay=true;vid.muted=isLocal;vid.playsInline=true;
+    const label=document.createElement('div');label.className='vid-label'+(role==='admin'?' is-admin':'');
+    label.textContent=(isLocal?'[ YOU ] ':'')+username;
+    box.appendChild(vid);box.appendChild(label);grid.appendChild(box);
+  }
+  const vid=box.querySelector('video');if(vid) vid.srcObject=stream;
+}
+function removeVideoBox(peerId){document.getElementById('vbox-'+peerId)?.remove();}
+
+function getPeer(peerId){
+  if(peerConnections[peerId]) return peerConnections[peerId];
+  const pc=new RTCPeerConnection(ICE);peerConnections[peerId]=pc;
+  if(localStream) localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
+  pc.onicecandidate=({candidate})=>{if(candidate) socket.emit('voice:ice',{targetId:peerId,candidate});};
+  pc.ontrack=({streams,track})=>{
+    if(track.kind==='video'){addVideoBox(peerId,'peer','user',streams[0]);}
+    else{
+      let a=document.querySelector(`audio[data-peer="${peerId}"]`);
+      if(!a){a=document.createElement('audio');a.autoplay=true;a.className='remote-audio';a.dataset.peer=peerId;document.getElementById('audio-container').appendChild(a);}
+      a.srcObject=streams[0];
+    }
+  };
+  return pc;
+}
+async function createOffer(peerId){
+  const pc=getPeer(peerId);const offer=await pc.createOffer();
+  await pc.setLocalDescription(offer);socket.emit('voice:offer',{targetId:peerId,offer});
+}
+
+socket.on('voice:offer',async({fromId,offer})=>{
+  if(!inCall) return;
+  const pc=getPeer(fromId);
+  await pc.setRemoteDescription(new RTCSessionDescription(offer));
+  const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
+  socket.emit('voice:answer',{targetId:fromId,answer});
+});
+socket.on('voice:answer',async({fromId,answer})=>{
+  const pc=peerConnections[fromId];if(pc) await pc.setRemoteDescription(new RTCSessionDescription(answer));
+});
+socket.on('voice:ice',async({fromId,candidate})=>{
+  const pc=peerConnections[fromId];if(pc) try{await pc.addIceCandidate(new RTCIceCandidate(candidate));}catch(e){}
+});
+socket.on('voice:peer-left',({fromId})=>{
+  if(peerConnections[fromId]){peerConnections[fromId].close();delete peerConnections[fromId];}
+  document.querySelector(`audio[data-peer="${fromId}"]`)?.remove();
+  removeVideoBox(fromId);
+});
+socket.on('voice:users',users=>{
+  const c=document.getElementById('voice-users');
+  if(!users.length){c.innerHTML='<span style="font-size:.68rem;color:var(--g3);">// silent</span>';return;}
+  c.innerHTML=users.map(u=>`<div class="voice-av"><div class="va-dot"></div><span>${u.username}</span></div>`).join('');
+});
+
+// ══ KICK ══
+socket.on('user:kicked',({message})=>{leaveCall();alert('// '+message);location.reload();});
+
+// ══ MODALS ══
+function showCodeModal(){document.getElementById('modal-code').classList.add('open');}
+function showMembersModal(){
+  const list=document.getElementById('member-list');
+  list.innerHTML=membersData.map(m=>{
+    const isAdmin=m.role==='admin';
+    const kickBtn=(!isAdmin&&myRole==='admin')?`<button class="kick-btn" onclick="kickUser('${m.username}')">KICK</button>`:'';
+    return `<div class="member-item"><span>${isAdmin?'👑':'▶'}</span><span class="m-name">${m.username}</span><span class="role-badge ${m.role}">${m.role.toUpperCase()}</span>${kickBtn}</div>`;
+  }).join('')||'<span style="color:var(--g3);font-size:.8rem;">// no members</span>';
+  document.getElementById('modal-members').classList.add('open');
+}
+function closeModal(id){document.getElementById(id).classList.remove('open');}
+function copyCode(){
+  navigator.clipboard.writeText(myCode).then(()=>{
+    const btn=event.target;btn.textContent='✅ COPIED';setTimeout(()=>btn.textContent='📋 COPY_CODE',1500);
+  });
+}
+
+// ══ SOCKET EVENTS ══
+socket.on('channel:members',({count,users})=>{membersData=users;document.getElementById('members-count').textContent=count+' ONLINE';});
+socket.on('chat:message',msg=>appendMessage(msg));
+socket.on('chat:system',data=>appendSystem(data.text,data.isAnnouncement));
+socket.on('channel:closed',data=>{appendSystem(data.message);setTimeout(()=>{leaveCall();alert('// '+data.message);location.reload();},1500);});
+</script>
+</body>
+</html>
